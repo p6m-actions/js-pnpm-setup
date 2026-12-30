@@ -26,7 +26,8 @@ outputs:
     description: "PNPM cache directory path"
     value: ${{ steps.pnpm-cache-dir-path.outputs.dir }}
 
-# Define the runs configuration
+# Define the runs configuration. Every bash step runs scripts/pnpm-setup.sh, which reads its
+# inputs from INPUT_* environment variables; see docs/design/setup.md.
 runs:
   using: "composite"
   steps:
@@ -34,36 +35,9 @@ runs:
       id: toolchain
       shell: bash
       working-directory: ${{ inputs.project-path }}
-      run: |
-        # Node: explicit input > .nvmrc > .node-version > package.json engines.node > 22.
-        node_version="${{ inputs.node-version }}"
-        if [ -z "$node_version" ] && [ -f .nvmrc ]; then
-          node_version=$(tr -d ' \t\r\n' < .nvmrc)
-          echo "Node version from .nvmrc: $node_version"
-        fi
-        if [ -z "$node_version" ] && [ -f .node-version ]; then
-          node_version=$(tr -d ' \t\r\n' < .node-version)
-          echo "Node version from .node-version: $node_version"
-        fi
-        if [ -z "$node_version" ] && [ -f package.json ]; then
-          node_version=$(jq -r '.engines.node // empty' package.json)
-          [ -n "$node_version" ] && echo "Node version from package.json engines.node: $node_version"
-        fi
-        if [ -z "$node_version" ]; then
-          node_version="22"
-          echo "No declaration found — defaulting to Node $node_version"
-        fi
-        echo "node-version=$node_version" >> $GITHUB_OUTPUT
-
-        # pnpm: package.json packageManager (the app's own pin, what corepack would use) > latest.
-        pnpm_spec="pnpm"
-        if [ -f package.json ]; then
-          pm=$(jq -r '.packageManager // empty' package.json)
-          case "$pm" in
-            pnpm@*) pnpm_spec="$pm"; echo "pnpm version from package.json packageManager: $pm" ;;
-          esac
-        fi
-        echo "pnpm-spec=$pnpm_spec" >> $GITHUB_OUTPUT
+      env:
+        INPUT_NODE_VERSION: ${{ inputs.node-version }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/pnpm-setup.sh" toolchain
 
     - name: Setup NodeJS
       uses: actions/setup-node@v5
@@ -77,12 +51,14 @@ runs:
 
     - name: Install pnpm
       shell: bash
-      run: npm install -g "${{ steps.toolchain.outputs.pnpm-spec }}"
+      env:
+        INPUT_PNPM_SPEC: ${{ steps.toolchain.outputs.pnpm-spec }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/pnpm-setup.sh" install-pnpm
 
     - name: Get pnpm cache directory path
       id: pnpm-cache-dir-path
       shell: bash
-      run: echo "dir=$(pnpm config get cacheFolder)" >> $GITHUB_OUTPUT
+      run: bash "${GITHUB_ACTION_PATH}/scripts/pnpm-setup.sh" cache-dir
 
     - name: Cache pnpm store
       uses: actions/cache@v5
@@ -105,7 +81,7 @@ runs:
       if: inputs.install-dependencies == 'true' && steps.pnpm-cache.outputs.cache-hit != 'true'
       shell: bash
       working-directory: ${{ inputs.project-path }}
-      run: pnpm install
+      run: bash "${GITHUB_ACTION_PATH}/scripts/pnpm-setup.sh" install
 
 # Define the branding for the action in the GitHub Marketplace
 branding:
